@@ -15,7 +15,6 @@ let lastVideoTime = -1;
 let lastDetect = 0;
 let frames = 0;
 let fpsTime = performance.now();
-let currentFps = 0;
 let latestHands = [];
 let sensitivity = .65;
 let maxHands = 2;
@@ -35,14 +34,29 @@ function toast(message) {
   const el = $('toast');
   el.textContent = message;
   el.classList.add('show');
-  setTimeout(() => el.classList.remove('show'), 3500);
+  setTimeout(() => el.classList.remove('show'), 5000);
+}
+
+function describeError(err) {
+  if (err === null) return 'Erro nulo';
+  if (err === undefined) return 'Erro indefinido';
+
+  if (typeof err === 'string') return err;
+
+  const name = err.name || 'Erro sem nome';
+  const message = err.message || String(err);
+  const stack = err.stack || '';
+
+  return `${name}: ${message}${stack ? ' | Stack: ' + stack.slice(0, 500) : ''}`;
 }
 
 function resizeCanvas() {
   const r = canvas.getBoundingClientRect();
   const d = Math.min(devicePixelRatio || 1, 2);
+
   canvas.width = Math.round(r.width * d);
   canvas.height = Math.round(r.height * d);
+
   ctx.setTransform(d, 0, 0, d, 0, 0);
 }
 
@@ -65,21 +79,24 @@ async function loadModel() {
     minTrackingConfidence: .55
   };
 
+  const modelAssetPath =
+    'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+
   try {
     landmarker = await HandLandmarker.createFromOptions(vision, {
       ...options,
       baseOptions: {
-        modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',
+        modelAssetPath,
         delegate: 'GPU'
       }
     });
   } catch (gpuError) {
-    console.warn('GPU indisponível. Tentando CPU:', gpuError);
+    console.warn('Falha na GPU:', gpuError);
 
     landmarker = await HandLandmarker.createFromOptions(vision, {
       ...options,
       baseOptions: {
-        modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',
+        modelAssetPath,
         delegate: 'CPU'
       }
     });
@@ -91,8 +108,12 @@ async function start() {
     $('startBtn').disabled = true;
     $('statusText').textContent = 'SOLICITANDO CÂMERA';
 
-    if (!navigator.mediaDevices?.getUserMedia) {
-      throw new Error('Câmera não disponível neste ambiente. Verifique o WebView.');
+    if (!navigator.mediaDevices) {
+      throw new Error('navigator.mediaDevices não está disponível');
+    }
+
+    if (!navigator.mediaDevices.getUserMedia) {
+      throw new Error('getUserMedia não está disponível no WebView');
     }
 
     stream = await navigator.mediaDevices.getUserMedia({
@@ -106,18 +127,23 @@ async function start() {
     });
 
     video.srcObject = stream;
+    video.muted = true;
+    video.playsInline = true;
+
     await video.play();
 
     $('resolution').textContent =
       `${video.videoWidth} × ${video.videoHeight}`;
 
-    $('statusText').textContent = 'CARREGANDO RASTREAMENTO';
+    $('statusText').textContent = 'CARREGANDO MODELO';
 
     await loadModel();
 
     running = true;
     lastVideoTime = -1;
     lastDetect = 0;
+    frames = 0;
+    fpsTime = performance.now();
 
     $('placeholder').style.display = 'none';
     $('stopBtn').disabled = false;
@@ -128,10 +154,15 @@ async function start() {
     $('cameraLabel').textContent = 'CÂMERA CONECTADA';
 
     toast('Rastreamento iniciado');
+
     requestAnimationFrame(loop);
 
   } catch (err) {
-    console.error('ERRO HANDVERSE:', err);
+    console.error('ERRO COMPLETO HANDVERSE:', err);
+    console.error('TIPO:', typeof err);
+    console.error('NOME:', err?.name);
+    console.error('MENSAGEM:', err?.message);
+    console.error('STACK:', err?.stack);
 
     running = false;
 
@@ -141,13 +172,18 @@ async function start() {
     }
 
     video.srcObject = null;
+
     $('startBtn').disabled = false;
     $('stopBtn').disabled = true;
     $('cubeBtn').disabled = true;
-    $('statusDot').classList.remove('active');
-    $('statusText').textContent = `${err.name || 'ERRO'}: ${err.message || 'Falha desconhecida'}`;
 
-    toast(`${err.name || 'ERRO'}: ${err.message || 'Falha desconhecida'}`);
+    $('statusDot').classList.remove('active');
+    $('cameraLabel').textContent = 'CÂMERA DESCONECTADA';
+
+    const details = describeError(err);
+
+    $('statusText').textContent = 'ERRO: ' + details;
+    toast(details);
   }
 }
 
@@ -262,9 +298,11 @@ function draw(results) {
           0,
           Math.PI * 2
         );
+
         ctx.fillStyle = fingerTips.includes(i)
           ? '#e8fbff'
           : '#62caff';
+
         ctx.fill();
       });
     }
@@ -281,6 +319,7 @@ function draw(results) {
 
   if (hands.length) {
     const gesture = classify(hands[0]);
+
     $('gestureLabel').textContent = `GESTO: ${gesture}`;
 
     if (cubeVisible) {
@@ -322,22 +361,24 @@ function loop(now) {
         `${Math.min(100, elapsed * 2)}%`;
 
     } catch (err) {
-      console.error('Erro no rastreamento:', err);
-      $('statusText').textContent = 'ERRO NO RASTREAMENTO';
-      toast(err.message);
+      console.error('ERRO NO RASTREAMENTO:', err);
+
+      $('statusText').textContent = describeError(err);
+      toast(describeError(err));
+
       stop();
       return;
     }
   }
 
   if (now - fpsTime >= 1000) {
-    currentFps = frames;
+    $('fps').textContent = frames;
+
     frames = 0;
     fpsTime = now;
 
-    $('fps').textContent = currentFps;
     $('fpsBar').style.width =
-      `${Math.min(100, currentFps / 60 * 100)}%`;
+      `${Math.min(100, Number($('fps').textContent) / 60 * 100)}%`;
   }
 
   requestAnimationFrame(loop);
@@ -373,7 +414,7 @@ $('sensitivity').addEventListener('input', e => {
   if (landmarker) {
     landmarker.close();
     landmarker = null;
-    toast('Reinicie o rastreamento para aplicar a sensibilidade');
+    toast('Reinicie para aplicar a sensibilidade');
   }
 });
 
@@ -391,7 +432,7 @@ $('themeBtn').addEventListener('click', () => {
   document.body.classList.toggle('light');
 });
 
-// THREE.JS
+// CENA THREE.JS
 
 const host = $('threeView');
 const scene = new THREE.Scene();
@@ -503,4 +544,7 @@ new ResizeObserver(() => {
 }).observe(host);
 
 window.addEventListener('beforeunload', stop);
+window.addEventListener('beforeunload', () => {
+  stop();
+});
   
