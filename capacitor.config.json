@@ -1,0 +1,9 @@
+{
+  "appId": "com.handverse.app",
+  "appName": "HANDVERSE",
+  "webDir": "dist",
+  "bundledWebRuntime": false,
+  "server": {
+    "androidScheme": "https"
+  }
+}
