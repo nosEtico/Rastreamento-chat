@@ -583,4 +583,3 @@ new ResizeObserver(() => {
 }).observe(host);
 
 window.addEventListener('beforeunload', stop);
-  
