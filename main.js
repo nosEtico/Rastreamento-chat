@@ -18,6 +18,7 @@ let fpsTime = performance.now();
 let latestHands = [];
 let sensitivity = .65;
 let maxHands = 2;
+let currentStage = 'INICIALIZANDO';
 
 const connections = [
   [0,1],[1,2],[2,3],[3,4],
@@ -32,22 +33,35 @@ const fingerBases = [2,5,9,13,17];
 
 function toast(message) {
   const el = $('toast');
+  if (!el) return;
+
   el.textContent = message;
   el.classList.add('show');
-  setTimeout(() => el.classList.remove('show'), 5000);
+
+  setTimeout(() => {
+    el.classList.remove('show');
+  }, 5000);
 }
 
 function describeError(err) {
-  if (err === null) return 'Erro nulo';
-  if (err === undefined) return 'Erro indefinido';
+  let details = '';
 
-  if (typeof err === 'string') return err;
+  try {
+    details = JSON.stringify(
+      err,
+      Object.getOwnPropertyNames(err)
+    );
+  } catch {
+    details = String(err);
+  }
 
-  const name = err.name || 'Erro sem nome';
-  const message = err.message || String(err);
-  const stack = err.stack || '';
-
-  return `${name}: ${message}${stack ? ' | Stack: ' + stack.slice(0, 500) : ''}`;
+  return [
+    'ETAPA: ' + currentStage,
+    'TIPO: ' + typeof err,
+    'NOME: ' + String(err?.name ?? 'SEM NOME'),
+    'MENSAGEM: ' + String(err?.message ?? err),
+    'DETALHES: ' + details
+  ].join(' | ');
 }
 
 function resizeCanvas() {
@@ -64,6 +78,8 @@ new ResizeObserver(resizeCanvas).observe(canvas);
 
 async function loadModel() {
   if (landmarker) return;
+
+  currentStage = 'CARREGANDO ARQUIVOS WASM';
 
   $('statusText').textContent = 'CARREGANDO MODELO';
 
@@ -83,6 +99,8 @@ async function loadModel() {
     'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
 
   try {
+    currentStage = 'INICIALIZANDO MEDIAPIPE GPU';
+
     landmarker = await HandLandmarker.createFromOptions(vision, {
       ...options,
       baseOptions: {
@@ -90,8 +108,11 @@ async function loadModel() {
         delegate: 'GPU'
       }
     });
+
   } catch (gpuError) {
     console.warn('Falha na GPU:', gpuError);
+
+    currentStage = 'INICIALIZANDO MEDIAPIPE CPU';
 
     landmarker = await HandLandmarker.createFromOptions(vision, {
       ...options,
@@ -105,6 +126,8 @@ async function loadModel() {
 
 async function start() {
   try {
+    currentStage = 'VERIFICANDO CAMERA';
+
     $('startBtn').disabled = true;
     $('statusText').textContent = 'SOLICITANDO CÂMERA';
 
@@ -116,6 +139,8 @@ async function start() {
       throw new Error('getUserMedia não está disponível no WebView');
     }
 
+    currentStage = 'SOLICITANDO PERMISSAO E ABRINDO CAMERA';
+
     stream = await navigator.mediaDevices.getUserMedia({
       audio: false,
       video: {
@@ -126,18 +151,26 @@ async function start() {
       }
     });
 
+    currentStage = 'CONECTANDO VIDEO';
+
     video.srcObject = stream;
     video.muted = true;
     video.playsInline = true;
+
+    currentStage = 'INICIANDO VIDEO';
 
     await video.play();
 
     $('resolution').textContent =
       `${video.videoWidth} × ${video.videoHeight}`;
 
+    currentStage = 'CARREGANDO MEDIAPIPE';
+
     $('statusText').textContent = 'CARREGANDO MODELO';
 
     await loadModel();
+
+    currentStage = 'INICIANDO RASTREAMENTO';
 
     running = true;
     lastVideoTime = -1;
@@ -182,7 +215,7 @@ async function start() {
 
     const details = describeError(err);
 
-    $('statusText').textContent = 'ERRO: ' + details;
+    $('statusText').textContent = details;
     toast(details);
   }
 }
@@ -233,7 +266,8 @@ function classify(lm) {
     distance(lm[4], lm[5]) >
     distance(lm[3], lm[5]) * 1.12;
 
-  const count = extended.filter(Boolean).length + (thumb ? 1 : 0);
+  const count =
+    extended.filter(Boolean).length + (thumb ? 1 : 0);
 
   if (count >= 4) return 'MÃO ABERTA';
   if (count === 0) return 'PUNHO FECHADO';
@@ -291,6 +325,7 @@ function draw(results) {
     if ($('pointsToggle').checked) {
       pts.forEach((p, i) => {
         ctx.beginPath();
+
         ctx.arc(
           p.x,
           p.y,
@@ -344,6 +379,8 @@ function loop(now) {
     now - lastDetect > 20
   ) {
     try {
+      currentStage = 'DETECTANDO MAOS';
+
       const t = performance.now();
       const results = landmarker.detectForVideo(video, now);
       const elapsed = performance.now() - t;
@@ -363,8 +400,10 @@ function loop(now) {
     } catch (err) {
       console.error('ERRO NO RASTREAMENTO:', err);
 
-      $('statusText').textContent = describeError(err);
-      toast(describeError(err));
+      const details = describeError(err);
+
+      $('statusText').textContent = details;
+      toast(details);
 
       stop();
       return;
@@ -544,7 +583,4 @@ new ResizeObserver(() => {
 }).observe(host);
 
 window.addEventListener('beforeunload', stop);
-window.addEventListener('beforeunload', () => {
-  stop();
-});
   
